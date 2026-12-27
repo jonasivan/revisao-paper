@@ -134,3 +134,8 @@ ou, em linguagem comum, "gere o parecer deste artigo". Saem dois arquivos:
 | [`docs/`](docs) | a aula, em PDF e PowerPoint |
 
 Mudanças de cada versão: [`CHANGELOG.md`](CHANGELOG.md).
+
+## Licença
+
+- **Skill** (instruções, código e testes): [MIT](LICENSE). Use, copie e modifique, mantendo o aviso de autoria.
+- **Aula e imagens** (pasta `docs/`): [CC BY 4.0](docs/LICENSE.md). Compartilhe e adapte, dando o crédito.
