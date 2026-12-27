@@ -27,3 +27,5 @@ paper.txt
 paginas/
 parecer-*/
 leitor-*.md
+# exceção: a aula sobre a skill, que é pública
+!docs/aula-revisao-paper.pdf
