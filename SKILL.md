@@ -1,9 +1,9 @@
 ---
-name: parecer-artigo
-description: Gera o parecer de revisão por pares que o revisor envia aos autores, a partir do PDF de um manuscrito. Três leitores independentes leem o artigo com o mesmo pedido, um redator unifica os relatos em um parecer só e um conferente checa cada ponto contra o artigo antes da entrega. Use quando o usuário entregar um artigo e pedir "/parecer-artigo", "gere o parecer deste artigo", "faça o parecer para os autores", "fui convidado para revisar este manuscrito" ou "monte o relatório do revisor". NÃO use para corrigir o manuscrito, responder a uma revisão recebida, revisar tese, projeto de fomento ou código, nem para só resumir um PDF.
+name: revisao-paper
+description: Gera o parecer de revisão por pares que o revisor envia aos autores, a partir do PDF de um manuscrito. Três leitores independentes leem o artigo com o mesmo pedido, um redator unifica os relatos em um parecer só e um conferente checa cada ponto contra o artigo antes da entrega. Use quando o usuário entregar um artigo e pedir "/revisao-paper", "revise esse paper", "revisa esse artigo", "faça o peer review", "gere o parecer deste artigo", "fui convidado para revisar este manuscrito" ou "avalie criticamente esse preprint". NÃO use para corrigir o manuscrito, responder a uma revisão recebida, revisar tese, projeto de fomento ou código, nem para só resumir um PDF.
 ---
 
-# Parecer de artigo
+# Revisão de paper
 
 Entrada: o PDF de um manuscrito. Saída: `parecer.md`, em inglês, pronto para o revisor ler,
 ajustar e enviar aos autores, e `nota-ao-revisor.md`, em português, com o que conferir antes
@@ -17,14 +17,35 @@ veredito editorial.
 - **O pedido dos leitores não se edita.** `references/prompt-leitor.md` venceu testes cegos na
   forma em que está, e uma versão emendada dele perdeu duas vezes. Melhorias entram nas etapas
   seguintes, nunca dentro dele.
-- **Quem escreveu não confere.** O conferente da etapa 4 é um subagente novo, que não leu os
+- **Quem escreveu não confere.** O conferente da etapa 5 é um subagente novo, que não leu os
   relatos nem escreveu o parecer.
-- **A conferência só corta e corrige.** Depois da etapa 3, nenhuma crítica nova entra.
+- **A conferência só corta e corrige.** Depois da etapa 4, nenhuma crítica nova entra.
 - **Nada do processo aparece no parecer:** nem leitores, nem concordância entre revisores, nem
   modelos, nem arquivos.
 - **Você coordena, não opina.** Não edite o conteúdo do parecer por conta própria, salvo para
   resolver o que `parecer.py checar` apontar.
 - No Windows, Python é `py -3`. O script é `scripts/parecer.py`; use o caminho completo dele.
+
+## Modelos e raciocínio
+
+| Papel | Modelo | Raciocínio |
+|---|---|---|
+| Leitor Claude, e o Claude que substitui outro leitor | `fable` | `xhigh` |
+| Redator (etapa 4) | `opus` (Opus 5.6 ou mais novo) | `xhigh` |
+| Conferente (etapa 5) | `fable` (o Claude mais recente e mais capaz) | `xhigh` |
+| Leitor Gemini | o Carbon mais recente | `xhigh`, ou o maior que o modelo aceitar |
+| Leitor Codex | o Astra mais recente | `xhigh`, ou o maior que o modelo aceitar |
+
+- Subagentes Claude: passe `model` e `effort` na ferramenta Agent, sempre, sem herdar os da
+  sessão. `fable` e `opus` apontam para a versão mais recente disponível de cada família. Nunca use
+  `fork`: ele herda o modelo da sessão.
+- Peça a cada subagente Claude que termine a resposta a você (não o arquivo) com o ID do modelo
+  que está usando. O ID vai para a nota da etapa 6.
+- Gemini e Codex: descubra o modelo com `parecer.py modelo` logo antes de cada rodada (etapa 3).
+  Não use de memória um nome de modelo.
+- Modelo recusado ou indisponível: use o mais recente da mesma família; se não houver, o da
+  sessão. O conferente nunca usa o mesmo modelo do redator, salvo se só houver um. Diga a troca na
+  nota.
 
 ## 1. Sigilo: uma pergunta, antes de tudo
 
@@ -52,36 +73,43 @@ PDF tem pouco texto, diga isso ao usuário e siga: os leitores usarão as imagen
 
 Os três recebem exatamente `pedido-leitor.txt` e não veem o trabalho uns dos outros.
 
-- **Leitor Claude:** subagente novo (ferramenta Agent), sem contexto. Peça que siga
-  `pedido-leitor.txt`, leia só os arquivos listados nele e grave `PASTA/leitor-claude.md`.
+- **Leitor Claude:** subagente novo (ferramenta Agent, `model: fable`, `effort: xhigh`), sem
+  contexto. Peça que siga `pedido-leitor.txt`, leia só os arquivos listados nele e grave
+  `PASTA/leitor-claude.md`.
 - **Leitor Gemini e leitor Codex** (só com o "sim" da etapa 1 e com o UPO disponível), cada um
   na sua subpasta, somente leitura:
   ```
-  cd PASTA/leitor-gemini && upo delegate gemini "$(cat ../pedido-leitor.txt)" --mode read --effort xhigh --timeout 2700 --purpose "parecer-artigo: leitor independente" > registro.json 2>&1
+  cd PASTA/leitor-gemini
+  read -r MODELO ESFORCO < <(py -3 -B <skill>/scripts/parecer.py modelo gemini | tr -d '\r')
+  upo delegate gemini "$(cat ../pedido-leitor.txt)" --mode read --model "$MODELO" --effort "$ESFORCO" --timeout 2700 --purpose "revisao-paper: leitor independente" > registro.json 2>&1
   py -3 -B <skill>/scripts/parecer.py saida registro.json ../leitor-gemini.md
   ```
-  O Codex é igual, trocando `gemini` por `codex`. Use o comando completo do UPO informado no
-  início da sessão. Modelo e conta: os de `~/.claude/skill-config/parecer-artigo.json`, se o
-  arquivo existir (`{"gemini": {"model": "...", "account": "..."}, "codex": {...}}`); senão, os
-  padrões do UPO. Passe o pedido como texto, não como `@arquivo` (o UPO recusa arquivo fora do
-  projeto). Rode em segundo plano.
+  O Codex é igual, trocando `gemini` por `codex`. Se a conta não for a padrão, passe
+  `--conta NOME` em `modelo` e `--account NOME` em `delegate`. Se `modelo` avisar que a consulta
+  falhou, ele devolve o último modelo conhecido: siga com ele e diga isso na nota. Use o comando
+  completo do UPO informado no início da sessão. `parecer.py saida` mostra o modelo e o raciocínio
+  de fato usados; anote-os para a nota. Para trocar modelo ou conta sem editar
+  a skill, ponha em `~/.claude/skill-config/revisao-paper.json` as chaves
+  `{"gemini": {"model": "...", "account": "..."}, "codex": {...}}`; sem elas, valem o modelo
+  que o comando mostrou e a conta padrão do UPO. Passe o
+  pedido como texto, não como `@arquivo` (o UPO recusa arquivo fora do projeto). Rode em segundo plano.
 - **Leitor que faltar** (sem permissão, sem UPO, sem crédito, sem login, resposta vazia): troque
-  por mais um subagente Claude novo, gravando `leitor-claude2.md` (e `leitor-claude3.md`). Não
-  espere crédito voltar e não tente outra conta sem o usuário pedir. Anote quem leu de fato.
+  por mais um subagente Claude novo (`fable`, `xhigh`), gravando `leitor-claude2.md`
+  (e `leitor-claude3.md`). Não espere crédito voltar e não tente outra conta sem o usuário pedir. Anote quem leu de fato.
 
 Siga com dois relatos se o terceiro falhar duas vezes. Com um relato só, pare e avise.
 
 ## 4. Unificar
 
-Subagente novo, sem contexto. Entregue a ele `references/unificar.md` como instrução e a lista
-de arquivos que pode ler: `PASTA/pedido-leitor.txt`, `PASTA/paper.txt`, `PASTA/paginas/`, e os
+Subagente novo (`model: opus`, `effort: xhigh`), sem contexto. Entregue a ele
+`references/unificar.md` como instrução e a lista de arquivos que pode ler: `PASTA/pedido-leitor.txt`, `PASTA/paper.txt`, `PASTA/paginas/`, e os
 relatos `PASTA/leitor-*.md`. Ele grava `PASTA/parecer-unificado.md` e
 `PASTA/unificacao-notas.md`.
 
 ## 5. Conferir cada ponto contra o artigo
 
-Outro subagente novo, que não participou das etapas 3 e 4. Entregue `references/conferir.md`
-como instrução e só estes arquivos: `PASTA/parecer-unificado.md`, `PASTA/paper.txt`,
+Outro subagente novo (`model: fable`, `effort: xhigh`), que não participou das etapas 3 e 4. Entregue
+`references/conferir.md` como instrução e só estes arquivos: `PASTA/parecer-unificado.md`, `PASTA/paper.txt`,
 `PASTA/paginas/`. Ele não vê os relatos nem as notas. Grava `PASTA/parecer.md` e
 `PASTA/conferencia.md`.
 
@@ -102,7 +130,8 @@ Não entregue com `REPROVADO`.
 
 Escreva `PASTA/nota-ao-revisor.md`, em português, curta:
 
-1. Quem leu (os três leitores de fato usados) e se algum foi substituído.
+1. Quem leu (os três leitores de fato usados), quem unificou e quem conferiu, cada um com modelo e
+   raciocínio, e se algum foi substituído ou trocou de modelo.
 2. Números: pontos maiores e menores no parecer; quantos problemas o redator descartou; o que a
    conferência removeu, corrigiu e reescreveu (linha `TOTAIS` de `conferencia.md`).
 3. **Confira antes de assinar:** cada afirmação marcada `EXTERNO` na conferência (depende de

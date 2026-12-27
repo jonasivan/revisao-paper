@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Apoio mecânico da skill parecer-artigo.
+"""Apoio mecânico da skill revisao-paper.
 
   parecer.py preparar ARTIGO.pdf PASTA      copia o PDF, extrai o texto por página, gera a imagem
                                             de cada página e monta o pedido dos leitores
+  parecer.py modelo AGENTE                  mostra o modelo mais recente da família do leitor
+                                            (codex: astra; gemini: carbon) e o maior raciocínio aceito
   parecer.py saida REGISTRO.json SAIDA.md   tira a resposta de um registro de delegação do UPO
+                                            e mostra o modelo e o raciocínio usados
   parecer.py checar PARECER.md PAPER.txt    confere seções, citações literais e palavras proibidas
 
 Só a biblioteca padrão, mais PyMuPDF em `preparar`.
@@ -14,6 +17,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -103,7 +107,78 @@ def preparar(a):
     print(f"pedido dos leitores: {base}/pedido-leitor.txt")
 
 
+# ---------------------------------------------------------------- modelo
+FAMILIA = {"codex": "astra", "gemini": "carbon"}
+RESERVA = {"codex": "gpt-6.3-astra xhigh", "gemini": "gemini-4-carbon high"}
+
+# Roda num processo à parte, com os módulos do UPO instalado.
+CONSULTA = r"""
+import datetime, json, sys
+raiz, agente, familia, conta = sys.argv[1:5]
+sys.path.insert(0, raiz)
+from upo import routing
+routing.AGY_TTL_S = 0  # pergunta de novo ao Gemini, em vez de usar a lista guardada por 24 h
+conta = conta or routing.default_account(agente)
+m = routing.latest_model(agente, familia, conta)
+data = None
+if agente == "codex":
+    try:
+        data = datetime.date.fromtimestamp(routing._codex_cache_path(conta).stat().st_mtime).strftime("%d/%m/%Y")
+    except Exception:
+        pass
+print(json.dumps({"id": m["id"], "esforco": routing.clamp_effort("xhigh", m["efforts"]),
+                  "conta": conta, "data": data} if m else None))
+"""
+
+
+def raiz_upo(indicada=None):
+    """Pasta do plugin UPO: a indicada, a do comando `upo` instalado ou a do cache de plugins."""
+    cands = []
+    if indicada:
+        p = Path(indicada)
+        cands += [p, *p.parents]
+    casa = Path.home()
+    atalho = casa / ".local" / "bin" / "upo"
+    if atalho.is_file():
+        m = re.search(r'"([^"]+[\\/]scripts[\\/]upo)"', atalho.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            cands.append(Path(m.group(1)).parent.parent)
+    cache = casa / ".claude" / "plugins" / "cache"
+    if cache.is_dir():
+        cands += sorted(cache.glob("*/upo/*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return next((c for c in cands if (c / "upo" / "routing.py").is_file()), None)
+
+
+def modelo(a):
+    raiz, motivo, d = raiz_upo(a.upo), "UPO não encontrado", None
+    if raiz:
+        try:
+            r = subprocess.run([sys.executable, "-X", "utf8", "-B", "-c", CONSULTA, str(raiz), a.agente,
+                                FAMILIA[a.agente], a.conta or ""], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=120)
+            d = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else None
+            motivo = (r.stderr.strip().splitlines() or ["família ausente do catálogo da conta"])[-1]
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            motivo = str(e)
+    if not d:
+        print(RESERVA[a.agente])
+        print(f"AVISO: consulta falhou ({motivo[:200]}); usando o último modelo conhecido.", file=sys.stderr)
+        return
+    print(f"{d['id']} {d['esforco']}")
+    detalhe = f"; catálogo de {d['data']}" if d["data"] else ""
+    print(f"{a.agente}: família {FAMILIA[a.agente]}, conta {d['conta']}{detalhe}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------- saida
+def modelo_usado(comando):
+    """Modelo e raciocínio na linha de comando registrada pelo UPO (Gemini e Codex)."""
+    c = [str(x) for x in comando] if isinstance(comando, list) else []
+    depois = lambda op: next((c[i + 1] for i in range(len(c) - 1) if c[i] == op), None)
+    esforco = depois("--effort") or next((x.split("=", 1)[1].strip('"') for x in c
+                                          if x.startswith("model_reasoning_effort=")), None)
+    return depois("--model") or "não registrado", esforco or "não registrado"
+
+
 def saida(a):
     bruto = ler(a.registro)
     try:
@@ -116,8 +191,10 @@ def saida(a):
             d = {}
     st, texto = d.get("status", "?"), (d.get("output") or "").strip()
     print(f"status: {st}; {len(texto)} caracteres")
+    print("modelo: %s; raciocínio: %s" % modelo_usado(d.get("command")))
     if st != "ok" or len(texto) < 1500:
-        m = re.search(r"out of credits|quota|rate limit|auth[a-z_]*|login", bruto, re.I)
+        fonte = " ".join(str(d.get(k) or "") for k in ("status", "error", "quota_hint", "output")) if d else bruto
+        m = st != "ok" and re.search(r"out of credits|quota|rate limit|auth[a-z_]*|login", fonte, re.I)
         sair(f"SEM PARECER deste leitor ({m.group(0) if m else 'resposta vazia ou curta'}).")
     # O UPO pede aos agentes um fecho ("Resumo para Claude", "Pendências") que não é parte do parecer.
     corte = re.search(r"(?m)^#+\s*Resumo para Claude\b", texto)
@@ -193,10 +270,13 @@ def main():
             fluxo.reconfigure(encoding="utf-8")
         except Exception:
             pass
-    p = argparse.ArgumentParser(description="Apoio mecânico da skill parecer-artigo.")
+    p = argparse.ArgumentParser(description="Apoio mecânico da skill revisao-paper.")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("preparar"); s.add_argument("pdf"); s.add_argument("pasta")
     s.add_argument("--dpi", type=int, default=120); s.set_defaults(f=preparar)
+    s = sub.add_parser("modelo"); s.add_argument("agente", choices=sorted(FAMILIA))
+    s.add_argument("--conta"); s.add_argument("--upo", help="caminho do comando ou da pasta do UPO")
+    s.set_defaults(f=modelo)
     s = sub.add_parser("saida"); s.add_argument("registro"); s.add_argument("saida"); s.set_defaults(f=saida)
     s = sub.add_parser("checar"); s.add_argument("parecer"); s.add_argument("paper"); s.set_defaults(f=checar)
     a = p.parse_args()

@@ -1,4 +1,4 @@
-# parecer-artigo
+# revisao-paper
 
 Skill do Claude que gera o parecer de revisão por pares de um manuscrito, para o revisor ler,
 ajustar e enviar aos autores.
@@ -8,7 +8,7 @@ ajustar e enviar aos autores.
 3. Um conferente checa cada ponto contra o artigo e só corta ou corrige (`references/conferir.md`).
 4. `scripts/parecer.py checar` confere seções, citações literais e palavras proibidas.
 
-Uso: entregue o PDF e peça `/parecer-artigo`. Teste: `py -3 -B tests/autoteste.py`.
+Uso: entregue o PDF e peça `/revisao-paper`. Teste: `py -3 -B tests/autoteste.py`.
 
 Depende de Python 3 e PyMuPDF. Os leitores Gemini e Codex dependem do plugin UPO; sem ele, os
 três leitores são subagentes Claude.
